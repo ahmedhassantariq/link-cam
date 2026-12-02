@@ -9,7 +9,7 @@ enum ResolutionPreset: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var sessionPreset: AVCaptureSession.Preset { self == .hd720 ? .hd1280x720 : .hd1920x1080 }
     /// Default bitrate ceiling; the adaptive controller goes lower when Wi-Fi is congested.
-    var defaultBitrate: Int { self == .hd720 ? 3_500_000 : 6_000_000 }
+    var defaultBitrate: Int { self == .hd720 ? 5_000_000 : 10_000_000 }
 }
 
 struct LensInfo: Identifiable, Hashable {

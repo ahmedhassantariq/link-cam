@@ -28,6 +28,11 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _statsTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _discoveryTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly DispatcherTimer _reconnectTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly DispatcherTimer _feedbackTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private long _lastRxBytes;
+    private long _lastRxTicks;
+    private int _rxKbps;
+    private int _statsLogCounter;
 
     private PhoneClient? _client;
     private ConnectTarget? _target;
@@ -57,12 +62,16 @@ public partial class MainWindow : Window
         AvLabel.Text = $"Audio/video sync: {_settings.AvOffsetMs:+0;-0;0} ms";
         VirtualCamCheck.IsChecked = _settings.VirtualCameraEnabled;
         AutoReconnectCheck.IsChecked = _settings.AutoReconnect;
+        SmoothnessBox.SelectedIndex = Math.Clamp(_settings.Smoothness, 0, 2);
+        ApplySmoothness();
         _updatingUi = false;
+        Log.Write($"LinkCam started on Windows {Environment.OSVersion.Version}");
         LoadAudioDevices();
 
         _statsTimer.Tick += (_, _) => UpdateStats();
         _discoveryTimer.Tick += async (_, _) => { if (_client == null) await RefreshPhonesAsync(); };
         _reconnectTimer.Tick += async (_, _) => await TryReconnectAsync();
+        _feedbackTimer.Tick += (_, _) => SendNetworkFeedback();
 
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -76,6 +85,7 @@ public partial class MainWindow : Window
         else VcamStatus.Text = "Off. Meeting apps won't see the iPhone camera.";
         _statsTimer.Start();
         _discoveryTimer.Start();
+        _feedbackTimer.Start();
         await RefreshPhonesAsync();
 
         // Reconnect to the last phone automatically.
@@ -109,6 +119,7 @@ public partial class MainWindow : Window
         _reconnectTimer.Stop();
         _statsTimer.Stop();
         _discoveryTimer.Stop();
+        _feedbackTimer.Stop();
         var client = _client;
         _client = null;
         try { client?.DisposeAsync().AsTask().Wait(1500); } catch { /* closing anyway */ }
@@ -209,6 +220,9 @@ public partial class MainWindow : Window
             _client = client;
             _target = target;
             _userDisconnected = false;
+            _lastRxBytes = 0;
+            _lastRxTicks = Environment.TickCount64;
+            Log.Write($"Connected to {client.DeviceName} via {target.Describe()}; caps={client.Capabilities}");
             _reconnectTimer.Stop();
             client.Start();
 
@@ -231,6 +245,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            Log.Write($"Connect to {target.Describe()} failed: {ex.GetType().Name}: {ex.Message}");
             if (!quiet)
             {
                 StatusText.Text = "Couldn't connect";
@@ -495,7 +510,11 @@ public partial class MainWindow : Window
             $"RTT {_rttMs:0} ms",
             $"jitter buffer {_pipeline.Clock.JitterBufferMs} ms",
         };
+        parts.Add($"in {_rxKbps / 1000.0:0.0} Mbps");
+        parts.Add($"queue {_pipeline.Clock.QueueDelayMs} ms");
         if (_pipeline.LateFrames > 0) parts.Add($"late {_pipeline.LateFrames}");
+        if (_pipeline.DecodeErrors > 0) parts.Add($"decode errors {_pipeline.DecodeErrors}");
+        if (_pipeline.WatchdogResets > 0) parts.Add($"recovered {_pipeline.WatchdogResets}×");
         if (_status is { } s)
         {
             if (s.TryGetProperty("sendKbps", out var k) && s.TryGetProperty("bitrate", out var br))
@@ -506,6 +525,7 @@ public partial class MainWindow : Window
             if (s.TryGetProperty("thermal", out var t) && t.GetString() is { } thermal && thermal != "nominal") parts.Add($"thermal {thermal}");
         }
         StatsText.Text = string.Join("  ·  ", parts.Where(x => x.Length > 0));
+        if (++_statsLogCounter % 5 == 0) Log.Write("stats: " + StatsText.Text);
     }
 
     // ---------- phone controls ----------
@@ -619,6 +639,54 @@ public partial class MainWindow : Window
         _pipeline.AvOffsetMs = ms;
         _settings.AvOffsetMs = ms;
         _settings.Save();
+    }
+
+    /// <summary>
+    /// Every 0.5 s: tell the phone how fast data arrives and how much queuing delay we see, so it can
+    /// lower its bitrate before Wi-Fi buffers fill up (instead of freezing and dropping frames).
+    /// </summary>
+    private void SendNetworkFeedback()
+    {
+        var client = _client;
+        if (client == null) return;
+        var now = Environment.TickCount64;
+        var bytes = client.BytesReceived;
+        var elapsed = Math.Max(1, now - _lastRxTicks);
+        _rxKbps = (int)((bytes - _lastRxBytes) * 8 / elapsed); // bits per ms = kbit/s
+        _lastRxBytes = bytes;
+        _lastRxTicks = now;
+        _ = client.SendControlAsync(new { cmd = "netstats", rxKbps = _rxKbps, delayMs = _pipeline.Clock.QueueDelayMs });
+    }
+
+    private void ApplySmoothness()
+    {
+        if (SmoothnessBox.SelectedItem is ComboBoxItem { Tag: string tag } && tag.Split(',') is [var min, var max]
+            && int.TryParse(min, out var minMs) && int.TryParse(max, out var maxMs))
+        {
+            _pipeline.Clock.SetProfile(minMs, maxMs);
+        }
+    }
+
+    private void Smoothness_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_pipeline == null) return;
+        ApplySmoothness();
+        if (_updatingUi) return;
+        _settings.Smoothness = SmoothnessBox.SelectedIndex;
+        _settings.Save();
+    }
+
+    private void OpenLog_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(PairingStore.Folder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{Log.FilePath}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            WarningText.Text = ex.Message;
+        }
     }
 
     private void AutoReconnect_Click(object sender, RoutedEventArgs e)

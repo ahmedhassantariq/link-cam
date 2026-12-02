@@ -28,6 +28,7 @@ class VideoEncoder(private val listener: Listener) {
     private var width = 0
     private var height = 0
     private var appliedBitrate = 0
+    private var lastKeyUs = 0L
 
     private class Session(val codec: MediaCodec) {
         @Volatile var running = true
@@ -52,8 +53,11 @@ class VideoEncoder(private val listener: Listener) {
                 c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, targetBitrate) })
                 appliedBitrate = targetBitrate
             }
+            // Keyframe at least every 2 s so a dropped frame never freezes the picture for long.
+            if (tsMicros - lastKeyUs >= 2_000_000) keyRequested = true
             if (keyRequested) {
                 keyRequested = false
+                lastKeyUs = tsMicros
                 c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
             }
 
@@ -100,6 +104,7 @@ class VideoEncoder(private val listener: Listener) {
         height = h
         appliedBitrate = targetBitrate
         keyRequested = false
+        lastKeyUs = 0L
         val s = Session(c)
         session = s
         s.thread = thread(name = "linkcam-encoder", isDaemon = true) { drain(s) }

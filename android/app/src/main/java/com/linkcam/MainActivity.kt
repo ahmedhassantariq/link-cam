@@ -206,7 +206,7 @@ class MainActivity : ComponentActivity() {
                     ChipRow("Frame rate", listOf("15" to "15", "24" to "24", "30" to "30"), state.fps.toString()) { svc?.setFps(it.toInt()) }
                     ChipRow(
                         "Max bitrate",
-                        listOf("0" to "Auto", "2000" to "2", "4000" to "4", "8000" to "8 Mbps"),
+                        listOf("0" to "Auto", "4000" to "4", "8000" to "8", "16000" to "16 Mbps"),
                         state.maxBitrateKbps.toString(),
                     ) { svc?.setMaxBitrate(it.toInt()) }
                     SwitchRow("Microphone", state.mic) { svc?.setMic(it) }

@@ -60,6 +60,10 @@ class StreamServer(
     @Volatile private var dropping = false
     @Volatile private var droppedFrames = 0
     private var bytesAtLastTick = 0L
+    private var graceUntil = 0L               // just resumed: tolerate the keyframe in flight
+    @Volatile private var lastKeyframeBytes = 0
+    private var lastFeedbackAt = 0L           // PC netstats (receive rate + queuing delay)
+    private var lastQueueDelayMs = 0
 
     val hasClient: Boolean get() = active != null
 
@@ -107,19 +111,26 @@ class StreamServer(
         }
     }
 
+    /** ~1 s of video and never less than two keyframes, so one big keyframe in flight isn't "congestion". */
+    private fun dropThreshold(): Int = maxOf(currentBitrate / 8, 2 * lastKeyframeBytes, 400_000)
+
+    @Synchronized
     fun sendVideo(tsMicros: Long, keyframe: Boolean, annexB: ByteArray) {
         val s = active ?: return
-        val threshold = max(currentBitrate / 8 / 2, 150_000) // ~0.5 s of video
+        val now = System.currentTimeMillis()
+        if (keyframe) lastKeyframeBytes = annexB.size
+        val limit = dropThreshold()
         val pending = s.pending.get()
         if (dropping) {
-            if (keyframe && pending < threshold / 2) {
+            if (keyframe && pending < limit / 3) {
                 dropping = false
+                graceUntil = now + 1000
             } else {
                 droppedFrames++
                 return
             }
-        } else if (pending > threshold) {
-            // Network can't keep up: stop until the backlog drains, then resume on a keyframe.
+        } else if (pending > (if (now < graceUntil) limit * 2L else limit.toLong())) {
+            // The network really can't keep up: stop until the backlog drains, then resume on a keyframe.
             dropping = true
             droppedFrames++
             return
@@ -145,6 +156,34 @@ class StreamServer(
 
     // ------------------------------------------------------------- adaptive bitrate (every 0.5 s)
 
+    /** Delay-based rate control driven by the PC's measurements (every 0.5 s). */
+    @Synchronized
+    private fun handleNetstats(obj: JSONObject) {
+        val now = System.currentTimeMillis()
+        val rxKbps = obj.optInt("rxKbps")
+        val delay = obj.optInt("delayMs")
+        lastFeedbackAt = now
+        val congested = delay > 150 || (delay > 80 && delay > lastQueueDelayMs + 20)
+        if (congested) {
+            lastCongestion = now
+            if (now - lastDecrease > 500) {
+                var newRate = (currentBitrate * 0.85).toInt()
+                if (rxKbps > 0) newRate = min(newRate, rxKbps * 1000 / 10 * 9)
+                newRate = max(MIN_BITRATE, newRate)
+                if (newRate != currentBitrate) {
+                    currentBitrate = newRate
+                    listener.onBitrateChange(currentBitrate)
+                }
+                lastDecrease = now
+            }
+        } else if (delay < 40 && now - lastCongestion > 2000 && now - lastIncrease > 1000 && currentBitrate < targetBitrate) {
+            currentBitrate = min(targetBitrate, (currentBitrate * 1.08).toInt() + 100_000)
+            lastIncrease = now
+            listener.onBitrateChange(currentBitrate)
+        }
+        lastQueueDelayMs = delay
+    }
+
     @Synchronized
     private fun tick() {
         val s = active
@@ -154,26 +193,33 @@ class StreamServer(
         }
         val now = System.currentTimeMillis()
         val pending = s.pending.get()
-        val backlogSeconds = pending * 8.0 / max(currentBitrate, 1)
 
-        if (backlogSeconds > 0.2 || dropping) {
-            lastCongestion = now
-            if (now - lastDecrease > 1000) {
-                val newRate = max(MIN_BITRATE, (currentBitrate * 0.7).toInt())
-                if (newRate != currentBitrate) {
-                    currentBitrate = newRate
-                    listener.onBitrateChange(currentBitrate)
+        if (now - lastFeedbackAt > 2000) {
+            // No PC feedback (older Windows app): use our own send backlog.
+            val backlogSeconds = pending * 8.0 / max(currentBitrate, 1)
+            if (backlogSeconds > 0.5 || dropping) {
+                lastCongestion = now
+                if (now - lastDecrease > 1000) {
+                    val newRate = max(MIN_BITRATE, (currentBitrate * 0.8).toInt())
+                    if (newRate != currentBitrate) {
+                        currentBitrate = newRate
+                        listener.onBitrateChange(currentBitrate)
+                    }
+                    lastDecrease = now
                 }
-                lastDecrease = now
+            } else if (now - lastCongestion > 4000 && now - lastIncrease > 2000 && currentBitrate < targetBitrate) {
+                currentBitrate = min(targetBitrate, (currentBitrate * 1.1).toInt() + 100_000)
+                lastIncrease = now
+                listener.onBitrateChange(currentBitrate)
             }
-        } else if (now - lastCongestion > 4000 && now - lastIncrease > 2000 && currentBitrate < targetBitrate) {
-            currentBitrate = min(targetBitrate, (currentBitrate * 1.15).toInt() + 50_000)
-            lastIncrease = now
+        } else if (dropping && now - lastDecrease > 1000) {
+            currentBitrate = max(MIN_BITRATE, (currentBitrate * 0.7).toInt())
             listener.onBitrateChange(currentBitrate)
+            lastDecrease = now
+            lastCongestion = now
         }
 
-        val threshold = max(currentBitrate / 8 / 2, 150_000)
-        if (dropping && pending < threshold / 2 && now - lastKeyframeRequest > 500) {
+        if (dropping && pending < dropThreshold() / 3 && now - lastKeyframeRequest > 500) {
             lastKeyframeRequest = now
             listener.onKeyframeRequest()
         }
@@ -191,7 +237,10 @@ class StreamServer(
         dropping = false
         droppedFrames = 0
         bytesAtLastTick = 0
-        currentBitrate = min(3_000_000, targetBitrate)
+        lastKeyframeBytes = 0
+        lastFeedbackAt = 0
+        lastQueueDelayMs = 0
+        currentBitrate = min(4_000_000, targetBitrate)
         listener.onBitrateChange(currentBitrate)
         old?.close()
     }
@@ -237,7 +286,11 @@ class StreamServer(
                         Msg.PING -> send(Msg.PONG, body)
                         Msg.CONTROL -> {
                             val obj = JSONObject(String(body, Charsets.UTF_8))
-                            if (obj.optString("cmd") == "keyframe") listener.onKeyframeRequest() else listener.onControl(obj)
+                            when (obj.optString("cmd")) {
+                                "keyframe" -> listener.onKeyframeRequest()
+                                "netstats" -> handleNetstats(obj)
+                                else -> listener.onControl(obj)
+                            }
                         }
                     }
                 }

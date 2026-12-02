@@ -41,6 +41,11 @@ final class StreamServer {
     private var lastIncrease = Date.distantPast
     private var lastKeyframeRequest = Date.distantPast
     private var dropping = false
+    private var graceUntil = Date.distantPast     // just resumed: tolerate the keyframe in flight
+    private var lastKeyframeBytes = 0
+    // Feedback from the PC (netstats): receive rate and queuing delay it measures.
+    private var lastFeedbackAt = Date.distantPast
+    private var lastQueueDelayMs = 0
     private var droppedFrames = 0
     private var bytesAtLastTick = 0
     private var timer: DispatchSourceTimer?
@@ -147,19 +152,30 @@ final class StreamServer {
 
     var currentBitrateValue: Int { queue.sync { currentBitrate } }
 
+    /// Backlog (bytes not yet handed to the network) above which we stop sending video.
+    /// About 1 s of video, and never less than two keyframes, so one big keyframe in flight
+    /// doesn't look like congestion.
+    private var dropThreshold: Int {
+        max(currentBitrate / 8, 2 * lastKeyframeBytes, 400_000)
+    }
+
     func sendVideo(tsMicros: UInt64, isKeyframe: Bool, annexB: Data) {
         queue.async { [self] in
             guard let s = active else { return }
-            let threshold = max(currentBitrate / 8 / 2, 150_000) // ~0.5 s of video
+            let now = Date()
+            if isKeyframe { lastKeyframeBytes = annexB.count }
+            let limit = dropThreshold
             if dropping {
-                if isKeyframe && s.pendingBytes < threshold / 2 {
+                // Resume only on a keyframe (P-frames depend on the frames we dropped).
+                if isKeyframe && s.pendingBytes < limit / 3 {
                     dropping = false
+                    graceUntil = now.addingTimeInterval(1.0)
                 } else {
                     droppedFrames += 1
                     return
                 }
-            } else if s.pendingBytes > threshold {
-                // Network can't keep up: stop sending until the backlog drains, then resume on a keyframe.
+            } else if s.pendingBytes > (now < graceUntil ? limit * 2 : limit) {
+                // The network really can't keep up: stop until the backlog drains, then resume on a keyframe.
                 dropping = true
                 droppedFrames += 1
                 return
@@ -284,7 +300,11 @@ final class StreamServer {
             active = s
             dropping = false
             droppedFrames = 0
-            currentBitrate = min(3_000_000, targetBitrate)
+            lastKeyframeBytes = 0
+            bytesAtLastTick = 0
+            lastFeedbackAt = .distantPast
+            lastQueueDelayMs = 0
+            currentBitrate = min(4_000_000, targetBitrate)
             onBitrateChange?(currentBitrate)
             var caps = capabilities
             caps["deviceName"] = deviceName
@@ -304,8 +324,11 @@ final class StreamServer {
                 send(s, .pong, body: body)
             case .control:
                 if let obj = parseJSONObject(body) {
-                    if (obj["cmd"] as? String) == "keyframe" {
+                    let cmd = obj["cmd"] as? String
+                    if cmd == "keyframe" {
                         onRequestKeyframe?()
+                    } else if cmd == "netstats" {
+                        handleNetstats(obj)
                     } else {
                         DispatchQueue.main.async { self.onControl?(obj) }
                     }
@@ -359,35 +382,75 @@ final class StreamServer {
 
     // MARK: - Adaptive bitrate controller (every 0.5 s)
 
-    private func tick() {
-        guard let s = active else {
-            publishStats(pending: 0, sendKbps: 0)
-            return
-        }
+    /// Delay-based rate control driven by the PC's measurements (every 0.5 s).
+    /// Queuing delay rising = Wi-Fi is buffering = send less, before frames have to be dropped.
+    private func handleNetstats(_ obj: [String: Any]) {
         let now = Date()
-        let backlogSeconds = Double(s.pendingBytes * 8) / Double(max(currentBitrate, 1))
+        let rxKbps = (obj["rxKbps"] as? NSNumber)?.intValue ?? 0
+        let delay = (obj["delayMs"] as? NSNumber)?.intValue ?? 0
+        lastFeedbackAt = now
 
-        if backlogSeconds > 0.2 || dropping {
+        let congested = delay > 150 || (delay > 80 && delay > lastQueueDelayMs + 20)
+        if congested {
             lastCongestion = now
-            if now.timeIntervalSince(lastDecrease) > 1.0 {
-                let newRate = max(Self.minBitrate, Int(Double(currentBitrate) * 0.7))
+            if now.timeIntervalSince(lastDecrease) > 0.5 {
+                var newRate = Int(Double(currentBitrate) * 0.85)
+                if rxKbps > 0 { newRate = min(newRate, rxKbps * 1000 * 9 / 10) }
+                newRate = max(Self.minBitrate, newRate)
                 if newRate != currentBitrate {
                     currentBitrate = newRate
                     onBitrateChange?(currentBitrate)
                 }
                 lastDecrease = now
             }
-        } else if now.timeIntervalSince(lastCongestion) > 4,
-                  now.timeIntervalSince(lastIncrease) > 2,
-                  currentBitrate < targetBitrate {
-            currentBitrate = min(targetBitrate, Int(Double(currentBitrate) * 1.15) + 50_000)
+        } else if delay < 40, now.timeIntervalSince(lastCongestion) > 2,
+                  now.timeIntervalSince(lastIncrease) > 1, currentBitrate < targetBitrate {
+            currentBitrate = min(targetBitrate, Int(Double(currentBitrate) * 1.08) + 100_000)
             lastIncrease = now
             onBitrateChange?(currentBitrate)
         }
+        lastQueueDelayMs = delay
+    }
+
+    private func tick() {
+        guard let s = active else {
+            publishStats(pending: 0, sendKbps: 0)
+            return
+        }
+        let now = Date()
+
+        // Without PC feedback (older Windows app), fall back to our own send backlog.
+        if now.timeIntervalSince(lastFeedbackAt) > 2 {
+            let backlogSeconds = Double(s.pendingBytes * 8) / Double(max(currentBitrate, 1))
+            if backlogSeconds > 0.5 || dropping {
+                lastCongestion = now
+                if now.timeIntervalSince(lastDecrease) > 1.0 {
+                    let newRate = max(Self.minBitrate, Int(Double(currentBitrate) * 0.8))
+                    if newRate != currentBitrate {
+                        currentBitrate = newRate
+                        onBitrateChange?(currentBitrate)
+                    }
+                    lastDecrease = now
+                }
+            } else if now.timeIntervalSince(lastCongestion) > 4,
+                      now.timeIntervalSince(lastIncrease) > 2,
+                      currentBitrate < targetBitrate {
+                currentBitrate = min(targetBitrate, Int(Double(currentBitrate) * 1.1) + 100_000)
+                lastIncrease = now
+                onBitrateChange?(currentBitrate)
+            }
+        } else if dropping {
+            // Dropping means even the delay controller was too slow: cut harder.
+            if now.timeIntervalSince(lastDecrease) > 1.0 {
+                currentBitrate = max(Self.minBitrate, Int(Double(currentBitrate) * 0.7))
+                onBitrateChange?(currentBitrate)
+                lastDecrease = now
+                lastCongestion = now
+            }
+        }
 
         // Backlog drained while dropping: ask the encoder for a keyframe so the stream can resume.
-        let threshold = max(currentBitrate / 8 / 2, 150_000)
-        if dropping && s.pendingBytes < threshold / 2 && now.timeIntervalSince(lastKeyframeRequest) > 0.5 {
+        if dropping && s.pendingBytes < dropThreshold / 3 && now.timeIntervalSince(lastKeyframeRequest) > 0.5 {
             lastKeyframeRequest = now
             onRequestKeyframe?()
         }

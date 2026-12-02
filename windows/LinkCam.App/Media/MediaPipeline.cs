@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using LinkCam.Core;
 
 namespace LinkCam.Media;
 
@@ -27,6 +28,8 @@ public sealed class MediaPipeline : IDisposable
     public int PresentedFps { get; private set; }
     public int LateFrames { get; private set; }
     public int DroppedPackets { get; private set; }
+    public int DecodeErrors { get; private set; }
+    public int WatchdogResets { get; private set; }
     public int AudioBufferedMs => _audio?.BufferedMs ?? 0;
 
     private readonly VirtualCameraSink _sink;
@@ -45,6 +48,9 @@ public sealed class MediaPipeline : IDisposable
     private long _lastWriteUs;
     private int _presentedThisSecond;
     private long _fpsWindowStart;
+    private long _lastPacketUs;
+    private long _lastDecodedUs;
+    private long _lastWatchdogUs;
 
     public MediaPipeline(VirtualCameraSink sink)
     {
@@ -79,17 +85,22 @@ public sealed class MediaPipeline : IDisposable
         _flushDecoder = true;
         LateFrames = 0;
         DroppedPackets = 0;
+        DecodeErrors = 0;
+        WatchdogResets = 0;
+        _lastDecodedUs = Clock.NowUs;
     }
 
     public void OnVideo(ulong timestampUs, bool keyframe, byte[] annexB)
     {
         Clock.Observe(timestampUs);
+        _lastPacketUs = Clock.NowUs;
         if (!_decodeQueue.TryAdd(new VideoPacket(timestampUs, keyframe, annexB)))
         {
             // Decoder can't keep up: throw away the backlog and restart from the next keyframe.
             while (_decodeQueue.TryTake(out _)) { }
             DroppedPackets++;
             _needKeyframe = true;
+            Log.Write("Decoder fell behind: dropped queued video, requesting keyframe");
             KeyframeNeeded?.Invoke();
         }
     }
@@ -123,13 +134,17 @@ public sealed class MediaPipeline : IDisposable
                 var hr = decoder.Decode(packet.Data, packet.TimestampUs);
                 if (hr < 0)
                 {
+                    DecodeErrors++;
+                    Log.Write($"H.264 decode error 0x{hr:X8} ({packet.Data.Length} bytes, key={packet.Keyframe}); requesting keyframe");
                     _needKeyframe = true;
+                    _flushDecoder = true;
                     KeyframeNeeded?.Invoke();
                     continue;
                 }
 
                 while (decoder.Receive() is { } frame)
                 {
+                    _lastDecodedUs = Clock.NowUs;
                     var ts = frame.TimestampUs != 0 ? frame.TimestampUs : packet.TimestampUs;
                     frame.DueUs = Clock.PlayoutTime(ts) + Math.Max(0, -AvOffsetMs) * 1000L;
                     lock (_outLock)
@@ -205,6 +220,18 @@ public sealed class MediaPipeline : IDisposable
             {
                 // No new frames (phone paused by iOS, or stalled): keep the camera alive with the last image, dimmed when paused.
                 Present(_lastFrame, now, countFps: false);
+            }
+
+            // Watchdog: video keeps arriving but nothing decodes for 1 s -> reset decoder and ask for a keyframe.
+            if (_lastPacketUs != 0 && now - _lastPacketUs < 500_000 && now - _lastDecodedUs > 1_000_000
+                && now - _lastWatchdogUs > 1_500_000)
+            {
+                _lastWatchdogUs = now;
+                WatchdogResets++;
+                _flushDecoder = true;
+                _needKeyframe = true;
+                Log.Write("Watchdog: packets arriving but no decoded frames for 1 s; resetting decoder");
+                KeyframeNeeded?.Invoke();
             }
 
             if (now - _fpsWindowStart >= 1_000_000)

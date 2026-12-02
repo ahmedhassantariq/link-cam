@@ -46,6 +46,10 @@ public sealed class PhoneClient : IAsyncDisposable
     private readonly FramedStream _stream;
     private readonly CancellationTokenSource _cts = new();
     private long _lastReceiveTicks = Stopwatch.GetTimestamp();
+    private long _bytesReceived;
+
+    /// <summary>Total payload bytes received (for the receive-rate feedback sent to the phone).</summary>
+    public long BytesReceived => Interlocked.Read(ref _bytesReceived);
     private int _disconnected;
     private Task? _receiveTask;
     private Task? _pingTask;
@@ -184,6 +188,7 @@ public sealed class PhoneClient : IAsyncDisposable
             {
                 var (type, body) = await _stream.ReadMessageAsync(_cts.Token).ConfigureAwait(false);
                 Interlocked.Exchange(ref _lastReceiveTicks, Stopwatch.GetTimestamp());
+                Interlocked.Add(ref _bytesReceived, body.Length + 21);
                 switch (type)
                 {
                     case MsgType.Video when body.Length > 9:
@@ -265,6 +270,7 @@ public sealed class PhoneClient : IAsyncDisposable
             _ => e.Message,
         };
         try { _tcp.Close(); } catch { /* ignore */ }
+        Log.Write($"Disconnected from {Target.Describe()}: {reason} ({e.GetType().Name}: {e.Message})");
         Disconnected?.Invoke(reason);
     }
 

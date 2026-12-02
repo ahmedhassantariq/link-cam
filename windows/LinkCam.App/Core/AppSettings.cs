@@ -13,6 +13,7 @@ public sealed class AppSettings
     public int AvOffsetMs { get; set; }           // + delays audio, - delays video
     public bool VirtualCameraEnabled { get; set; } = true;
     public bool AutoReconnect { get; set; } = true;
+    public int Smoothness { get; set; } = 1;      // 0 lowest latency, 1 balanced, 2 smoothest
 
     private static string FilePath => Path.Combine(PairingStore.Folder, "settings.json");
 

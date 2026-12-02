@@ -389,7 +389,7 @@ class StreamingService : LifecycleService(), StreamServer.Listener, VideoEncoder
 
     private fun applyBitrateCeiling() {
         val s = _state.value
-        var ceiling = if (s.maxBitrateKbps > 0) s.maxBitrateKbps * 1000 else if (effectiveResolution() == "720p") 3_500_000 else 6_000_000
+        var ceiling = if (s.maxBitrateKbps > 0) s.maxBitrateKbps * 1000 else if (effectiveResolution() == "720p") 5_000_000 else 10_000_000
         ceiling = when (s.thermal) {
             "serious" -> (ceiling * 0.7).toInt()
             "critical" -> (ceiling * 0.5).toInt()

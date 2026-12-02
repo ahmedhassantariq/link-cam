@@ -135,7 +135,8 @@ struct ContentView: View {
                 Text("2 Mbps").tag(2000)
                 Text("4 Mbps").tag(4000)
                 Text("8 Mbps").tag(8000)
-                Text("12 Mbps (USB)").tag(12000)
+                Text("12 Mbps").tag(12000)
+                Text("20 Mbps (USB)").tag(20000)
             }
             Toggle("Microphone", isOn: $camera.micEnabled)
             Toggle("Background blur", isOn: $camera.blurEnabled)

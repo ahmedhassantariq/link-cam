@@ -120,9 +120,19 @@
                         ValueChanged="Av_Changed" />
                 <TextBlock Style="{StaticResource Hint}" Text="Right delays the audio, left delays the video. Adjust until speech matches lip movement in your meeting app." />
 
+                <TextBlock Text="Playback" Style="{StaticResource Label}" />
+                <ComboBox x:Name="SmoothnessBox" SelectionChanged="Smoothness_Changed">
+                    <ComboBoxItem Content="Lowest latency" Tag="70,300" />
+                    <ComboBoxItem Content="Balanced (recommended)" Tag="120,500" />
+                    <ComboBoxItem Content="Smoothest (busy Wi-Fi)" Tag="250,800" />
+                </ComboBox>
+                <TextBlock Style="{StaticResource Hint}" Text="A bigger buffer hides Wi-Fi hiccups at the cost of a little delay. Lip sync is kept either way." />
+
                 <CheckBox x:Name="AutoReconnectCheck" Content="Reconnect automatically" Margin="0,14,0,0" Click="AutoReconnect_Click" />
 
                 <Button Content="Reset pairing (unpair all phones)…" Click="ResetPairing_Click" Margin="0,18,0,0" Padding="8,4" />
+                <Button Content="Open log folder" Click="OpenLog_Click" Margin="0,8,0,0" Padding="8,4"
+                        ToolTip="linkcam.log: send it when reporting a problem" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

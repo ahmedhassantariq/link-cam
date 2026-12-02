@@ -55,22 +55,26 @@ Video and audio timestamps both come from one phone clock: the host clock on iPh
 
 ### Control commands
 
-`keyframe` · `setLens {id}` · `setResolution {preset:"720p"|"1080p"}` · `setFps {fps:15|24|30}` ·
+`keyframe` · `netstats {rxKbps, delayMs}` (sent by the PC every 0.5 s: receive rate and average queuing delay) · `setLens {id}` · `setResolution {preset:"720p"|"1080p"}` · `setFps {fps:15|24|30}` ·
 `setMaxBitrate {kbps}` (0 = auto) · `mic {on}` · `blur {on}` · `centerStage {on}` · `torch {on}` ·
 `zoom {factor}` · `videoEffects` (opens Apple's Video Effects panel on the phone)
 
 ## Behaviour under load
 
-**Phone side (adaptive bitrate).** Every 0.5 s, the phone checks how much data it has handed to the network that hasn't been sent yet.
+**Phone side (adaptive bitrate).** The phone adjusts its bitrate from the PC's `netstats` reports, sent every 0.5 s.
 
-- **Backlog over 0.2 s:** the bitrate is multiplied by 0.7 (at most once per second, with a floor of 400 kbps).
-- **No congestion for 4 s:** the bitrate goes up by 15% (at most every 2 s), up to the ceiling. The ceiling comes from the resolution or the user's limit, and is lowered when the phone is hot.
-- **Backlog over about 0.5 s of video:** the phone stops sending video frames. Once the backlog drains, it asks the encoder for a keyframe and resumes from there. This avoids sending frames that depend on frames that were dropped.
+- **Queuing delay over 150 ms, or over 80 ms and rising:** the bitrate drops to 0.85× its current value, and to at most 90% of the rate the PC actually received (at most every 0.5 s, floor 400 kbps).
+- **Queuing delay under 40 ms with no congestion for 2 s:** the bitrate goes up by 8% plus 100 kbps per second, up to the ceiling. The ceiling defaults to 10 Mbps at 1080p and 5 Mbps at 720p, or the user's limit, and is lowered when the phone is hot.
+- **No feedback (older PC app):** the phone falls back to its own send backlog: −20% when it's over 0.5 s, +10% after 4 s clear.
+- **Frame dropping is a last resort.** It only starts when the unsent backlog exceeds about 1 s of video, and never below twice the size of the last keyframe. It resumes on a keyframe once the backlog is under a third of that, and for 1 s after resuming the limit is doubled, so the keyframe still in flight isn't mistaken for congestion.
+- **Keyframes:** the phone sends one at least every 2 s, so any loss heals quickly.
+
+**PC watchdog.** If video packets keep arriving but nothing has decoded for 1 s, the PC resets its decoder and asks for a keyframe. Events are logged to `%APPDATA%\LinkCam\linkcam.log`.
 
 **PC side (jitter buffer and sync).**
 
 - *transit* = arrival time − phone timestamp.
-- The PC keeps the minimum transit over the last 10 s, and adds a delay equal to the 95th percentile of extra transit over the last 3 s, plus 15 ms (clamped to 70–400 ms).
+- The PC keeps the minimum transit over the last 10 s, and adds a delay equal to the 95th percentile of extra transit over the last 3 s, plus 15 ms. That delay is clamped by the *Playback* setting: lowest latency 70–300 ms, balanced 120–500 ms (default), smoothest 250–800 ms.
 - Each audio chunk and video frame plays at *phone timestamp + minimum transit + delay*, adjusted by the user's A/V offset.
 - Audio is handed to the sound device early by the device's queue latency (60 ms) so it comes out on time.
 

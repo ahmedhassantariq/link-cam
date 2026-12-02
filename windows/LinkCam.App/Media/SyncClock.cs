@@ -12,8 +12,8 @@ namespace LinkCam.Media;
 public sealed class SyncClock
 {
     private const long WindowUs = 10_000_000;
-    private const long MinDelayUs = 70_000; // >= audio device queue, so audio can be scheduled on time
-    private const long MaxDelayUs = 400_000;
+    private long _minDelayUs = 70_000; // >= audio device queue, so audio can be scheduled on time
+    private long _maxDelayUs = 400_000;
 
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Queue<(long At, long Transit)> _samples = new();
@@ -29,13 +29,51 @@ public sealed class SyncClock
         get { lock (_lock) return (int)(_delayUs / 1000); }
     }
 
+    /// <summary>
+    /// Smoothness vs latency. Larger minimum buffer = fewer stutters on busy Wi-Fi, more delay.
+    /// </summary>
+    public void SetProfile(int minDelayMs, int maxDelayMs)
+    {
+        lock (_lock)
+        {
+            _minDelayUs = Math.Max(70, minDelayMs) * 1000L;
+            _maxDelayUs = Math.Max(_minDelayUs / 1000 + 50, maxDelayMs) * 1000L;
+            _delayUs = Math.Clamp(_delayUs, _minDelayUs, _maxDelayUs);
+        }
+    }
+
+    /// <summary>
+    /// Average extra delay of packets in the last 0.5 s compared with the fastest path seen recently.
+    /// Rising queuing delay means the network is buffering: the phone uses this to lower its bitrate early.
+    /// </summary>
+    public int QueueDelayMs
+    {
+        get
+        {
+            lock (_lock)
+            {
+                if (_minTransit == long.MaxValue || _samples.Count == 0) return 0;
+                var now = NowUs;
+                long sum = 0;
+                var n = 0;
+                foreach (var s in _samples)
+                {
+                    if (now - s.At > 500_000) continue;
+                    sum += s.Transit - _minTransit;
+                    n++;
+                }
+                return n == 0 ? 0 : (int)(sum / n / 1000);
+            }
+        }
+    }
+
     public void Reset()
     {
         lock (_lock)
         {
             _samples.Clear();
             _minTransit = long.MaxValue;
-            _delayUs = 80_000;
+            _delayUs = _minDelayUs;
         }
     }
 
@@ -87,7 +125,7 @@ public sealed class SyncClock
         if (recent.Length < 10) return;
         Array.Sort(recent);
         var p95 = recent[(int)(recent.Length * 0.95)];
-        var target = Math.Clamp(p95 + 15_000, MinDelayUs, MaxDelayUs);
+        var target = Math.Clamp(p95 + 15_000, _minDelayUs, _maxDelayUs);
 
         // Grow quickly (avoid stutter), shrink slowly (avoid oscillation).
         _delayUs = target > _delayUs ? target : _delayUs - Math.Min(5_000, _delayUs - target);

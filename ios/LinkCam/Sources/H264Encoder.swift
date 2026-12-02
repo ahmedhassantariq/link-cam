@@ -16,6 +16,9 @@ final class H264Encoder {
     private var bitrate = 3_000_000
     private var fps = 30
     private var forceKeyframe = true
+    private var lastKeyframePTS = CMTime.invalid
+    /// Keyframe at least this often, so a lost/dropped frame never freezes the picture for long.
+    private let keyframeInterval = 2.0
     private let startCode: [UInt8] = [0, 0, 0, 1]
 
     deinit { invalidate() }
@@ -46,6 +49,7 @@ final class H264Encoder {
         session = nil
         width = 0
         height = 0
+        lastKeyframePTS = .invalid
     }
 
     func encode(_ pixelBuffer: CVPixelBuffer, pts: CMTime) {
@@ -59,9 +63,14 @@ final class H264Encoder {
         }
         guard let session else { return }
 
+        // Low-latency mode doesn't always honour MaxKeyFrameInterval, so enforce it ourselves.
+        if !lastKeyframePTS.isValid || (pts - lastKeyframePTS).seconds >= keyframeInterval {
+            forceKeyframe = true
+        }
         var props: CFDictionary?
         if forceKeyframe {
             forceKeyframe = false
+            lastKeyframePTS = pts
             props = [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary
         }
         let status = VTCompressionSessionEncodeFrame(session, imageBuffer: pixelBuffer, presentationTimeStamp: pts,
