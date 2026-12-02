@@ -16,30 +16,76 @@
 // {2D259D2A-AF81-4B3E-AEF8-9D7A1FE37254}
 DEFINE_GUID(CLSID_LinkCamDShow, 0x2d259d2a, 0xaf81, 0x4b3e, 0xae, 0xf8, 0x9d, 0x7a, 0x1f, 0xe3, 0x72, 0x54);
 
+// FOURCC-based subtypes (not all are declared in older SDK headers).
+DEFINE_GUID(LC_MEDIASUBTYPE_I420, 0x30323449, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
+DEFINE_GUID(LC_MEDIASUBTYPE_YUY2, 0x32595559, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
+DEFINE_GUID(LC_MEDIASUBTYPE_NV12, 0x3231564E, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
+
 namespace
 {
 	struct Format
 	{
-		bool nv12;
+		LcPixel kind;
 		LONG width;
 		LONG height;
 	};
 
-	// First entry is the default. NV12 is preferred by browsers/Teams; RGB32 for older apps.
+	// The first entry is the default. YUY2 and I420 are what every DirectShow consumer understands
+	// (Firefox/WebRTC, Chrome, Zoom, Skype, OBS); NV12 and RGB are offered for apps that prefer them.
 	const Format kFormats[] =
 	{
-		{ true, 1280, 720 },
-		{ true, 1920, 1080 },
-		{ true, 640, 360 },
-		{ false, 1280, 720 },
-		{ false, 640, 360 },
+		{ LcPixel::YUY2, 1280, 720 },
+		{ LcPixel::YUY2, 1920, 1080 },
+		{ LcPixel::YUY2, 640, 360 },
+		{ LcPixel::I420, 1280, 720 },
+		{ LcPixel::I420, 1920, 1080 },
+		{ LcPixel::I420, 640, 360 },
+		{ LcPixel::NV12, 1280, 720 },
+		{ LcPixel::NV12, 1920, 1080 },
+		{ LcPixel::RGB24, 1280, 720 },
+		{ LcPixel::RGB24, 640, 360 },
+		{ LcPixel::RGB32, 1280, 720 },
 	};
 	const int kFormatCount = sizeof(kFormats) / sizeof(kFormats[0]);
 	const REFERENCE_TIME kFrameTime = 333333; // 30 fps
 
+	WORD BitCount(LcPixel k)
+	{
+		switch (k)
+		{
+		case LcPixel::YUY2: return 16;
+		case LcPixel::RGB24: return 24;
+		case LcPixel::RGB32: return 32;
+		default: return 12; // NV12, I420
+		}
+	}
+
+	DWORD Compression(LcPixel k)
+	{
+		switch (k)
+		{
+		case LcPixel::YUY2: return MAKEFOURCC('Y', 'U', 'Y', '2');
+		case LcPixel::I420: return MAKEFOURCC('I', '4', '2', '0');
+		case LcPixel::NV12: return MAKEFOURCC('N', 'V', '1', '2');
+		default: return BI_RGB;
+		}
+	}
+
+	const GUID& Subtype(LcPixel k)
+	{
+		switch (k)
+		{
+		case LcPixel::YUY2: return LC_MEDIASUBTYPE_YUY2;
+		case LcPixel::I420: return LC_MEDIASUBTYPE_I420;
+		case LcPixel::NV12: return LC_MEDIASUBTYPE_NV12;
+		case LcPixel::RGB24: return MEDIASUBTYPE_RGB24;
+		default: return MEDIASUBTYPE_RGB32;
+		}
+	}
+
 	DWORD ImageSize(const Format& f)
 	{
-		return f.nv12 ? (DWORD)(f.width * f.height * 3 / 2) : (DWORD)(f.width * f.height * 4);
+		return (DWORD)((UINT64)f.width * f.height * BitCount(f.kind) / 8);
 	}
 }
 
@@ -164,8 +210,8 @@ HRESULT CLinkCamStream::GetMediaType(int iPosition, CMediaType* pmt)
 	pvi->bmiHeader.biWidth = f.width;
 	pvi->bmiHeader.biHeight = f.height; // RGB: positive = bottom-up; YUV is always top-down
 	pvi->bmiHeader.biPlanes = 1;
-	pvi->bmiHeader.biBitCount = f.nv12 ? 12 : 32;
-	pvi->bmiHeader.biCompression = f.nv12 ? MAKEFOURCC('N', 'V', '1', '2') : BI_RGB;
+	pvi->bmiHeader.biBitCount = BitCount(f.kind);
+	pvi->bmiHeader.biCompression = Compression(f.kind);
 	pvi->bmiHeader.biSizeImage = ImageSize(f);
 	pvi->AvgTimePerFrame = kFrameTime;
 	pvi->dwBitRate = (DWORD)((UINT64)ImageSize(f) * 8 * 30);
@@ -173,8 +219,7 @@ HRESULT CLinkCamStream::GetMediaType(int iPosition, CMediaType* pmt)
 	pmt->SetType(&MEDIATYPE_Video);
 	pmt->SetFormatType(&FORMAT_VideoInfo);
 	pmt->SetTemporalCompression(FALSE);
-	const GUID subtype = f.nv12 ? MEDIASUBTYPE_NV12 : MEDIASUBTYPE_RGB32;
-	pmt->SetSubtype(&subtype);
+	pmt->SetSubtype(&Subtype(f.kind));
 	pmt->SetSampleSize(pvi->bmiHeader.biSizeImage);
 	return NOERROR;
 }
@@ -186,14 +231,10 @@ int CLinkCamStream::FindFormat(const CMediaType* pmt)
 		return -1;
 
 	auto pvi = (const VIDEOINFOHEADER*)pmt->Format();
-	auto nv12 = *pmt->Subtype() == MEDIASUBTYPE_NV12;
-	if (!nv12 && *pmt->Subtype() != MEDIASUBTYPE_RGB32)
-		return -1;
-
 	for (int i = 0; i < kFormatCount; i++)
 	{
 		const auto& f = kFormats[i];
-		if (f.nv12 == nv12 && f.width == pvi->bmiHeader.biWidth && f.height == abs(pvi->bmiHeader.biHeight))
+		if (*pmt->Subtype() == Subtype(f.kind) && f.width == pvi->bmiHeader.biWidth && f.height == abs(pvi->bmiHeader.biHeight))
 			return i;
 	}
 	return -1;
@@ -278,15 +319,22 @@ HRESULT CLinkCamStream::FillBuffer(IMediaSample* pms)
 	if ((DWORD)pms->GetSize() < ImageSize(f))
 		return E_FAIL;
 
-	if (f.nv12)
+	switch (f.kind)
 	{
-		m_reader.Render(data, f.width, LcPixel::NV12, f.width, f.height);
+	case LcPixel::YUY2:
+		m_reader.Render(data, f.width * 2, f.kind, f.width, f.height);
+		break;
+	case LcPixel::NV12:
+	case LcPixel::I420:
+		m_reader.Render(data, f.width, f.kind, f.width, f.height);
+		break;
+	default:
+	{
+		// RGB DIBs with positive height are bottom-up: start at the last row and walk upwards.
+		LONG stride = ((f.width * BitCount(f.kind) / 8) + 3) & ~3;
+		m_reader.Render(data + (size_t)(f.height - 1) * stride, -stride, f.kind, f.width, f.height);
+		break;
 	}
-	else
-	{
-		// Bottom-up DIB: start at the last row and walk upwards.
-		auto stride = f.width * 4;
-		m_reader.Render(data + (size_t)(f.height - 1) * stride, -stride, LcPixel::RGB32, f.width, f.height);
 	}
 	pms->SetActualDataLength(ImageSize(f));
 	return NOERROR;

@@ -280,6 +280,138 @@ bool FrameReader::CopyFrame(const BYTE* section, BYTE* dst, LONG pitch, LcPixel 
 	return true;
 }
 
+BYTE FrameReader::PlaceholderLuma(UINT x, UINT y, UINT dw, UINT dh) const
+{
+	auto phoneH = dh / 3;
+	auto phoneW = phoneH / 2;
+	auto px0 = (dw - phoneW) / 2;
+	auto py0 = (dh - phoneH) / 2;
+	auto border = dh / 120 + 2;
+	auto pulse = (int)((_frameCount / 3) % 20);
+	auto dotBright = pulse < 10 ? pulse : 20 - pulse;
+	auto dotR = dh / 60 + 2;
+	auto dotCx = dw / 2;
+	auto dotCy = py0 + phoneH + dh / 12;
+	bool inPhone = x >= px0 && x < px0 + phoneW && y >= py0 && y < py0 + phoneH;
+	bool inInner = x >= px0 + border && x < px0 + phoneW - border && y >= py0 + border && y < py0 + phoneH - border;
+	if (inPhone && !inInner)
+		return 110;
+	auto dx = (int)x - (int)dotCx;
+	auto dy = (int)y - (int)dotCy;
+	if (dx * dx + dy * dy <= (int)(dotR * dotR))
+		return (BYTE)(60 + dotBright * 12);
+	return 30;
+}
+
+bool FrameReader::RenderRows(const BYTE* section, BYTE* dst, LONG pitch, LcPixel kind, UINT dw, UINT dh)
+{
+	UINT sw = 0, sh = 0, ox = 0, oy = 0, ow = dw, oh = dh;
+	const BYTE* srcY = nullptr;
+	const BYTE* srcUV = nullptr;
+	if (section)
+	{
+		auto hdr = (const LcFrameHeader*)section;
+		for (int i = 0; i < 2000 && (hdr->seq & 1); i++)
+			YieldProcessor();
+		MemoryBarrier();
+		sw = hdr->width;
+		sh = hdr->height;
+		if (!sw || !sh || sw > LC_MAX_WIDTH || sh > LC_MAX_HEIGHT || (sw & 1) || (sh & 1) || (UINT64)sw * sh * 3 / 2 > LC_DATA_CAPACITY)
+			return false;
+		srcY = section + LC_HEADER_SIZE;
+		srcUV = srcY + (size_t)sw * sh;
+		FitRect(sw, sh, dw, dh, ox, oy, ow, oh);
+		BuildMaps(sw, ow);
+	}
+
+	_rowY.resize(dw);
+	_rowU.resize(dw / 2);
+	_rowV.resize(dw / 2);
+	auto rowY = _rowY.data();
+	auto rowU = _rowU.data();
+	auto rowV = _rowV.data();
+
+	// I420 plane layout (only used for I420)
+	auto chromaPitch = pitch / 2;
+	auto planeU = dst + (INT64)pitch * dh;
+	auto planeV = planeU + (INT64)chromaPitch * (dh / 2);
+
+	for (UINT y = 0; y < dh; y++)
+	{
+		// 1. Build this row as Y + subsampled U/V.
+		if (!section)
+		{
+			for (UINT x = 0; x < dw; x++)
+				rowY[x] = PlaceholderLuma(x, y, dw, dh);
+			memset(rowU, 128, dw / 2);
+			memset(rowV, 128, dw / 2);
+		}
+		else if (y < oy || y >= oy + oh)
+		{
+			memset(rowY, 16, dw);
+			memset(rowU, 128, dw / 2);
+			memset(rowV, 128, dw / 2);
+		}
+		else
+		{
+			auto sy = (UINT)((UINT64)(y - oy) * sh / oh);
+			auto sYrow = srcY + (size_t)sy * sw;
+			auto sUVrow = srcUV + (size_t)(sy / 2) * sw;
+			memset(rowY, 16, dw);
+			memset(rowU, 128, dw / 2);
+			memset(rowV, 128, dw / 2);
+			for (UINT x = 0; x < ow; x++)
+				rowY[ox + x] = sYrow[_xmap[x]];
+			for (UINT x = 0; x < ow / 2; x++)
+			{
+				auto sx = _xmapUV[x];
+				rowU[ox / 2 + x] = sUVrow[sx];
+				rowV[ox / 2 + x] = sUVrow[sx + 1];
+			}
+		}
+
+		// 2. Write it in the requested format.
+		auto out = dst + (INT64)y * pitch;
+		switch (kind)
+		{
+		case LcPixel::YUY2:
+			for (UINT i = 0; i < dw / 2; i++)
+			{
+				out[4 * i] = rowY[2 * i];
+				out[4 * i + 1] = rowU[i];
+				out[4 * i + 2] = rowY[2 * i + 1];
+				out[4 * i + 3] = rowV[i];
+			}
+			break;
+
+		case LcPixel::I420:
+			memcpy(out, rowY, dw);
+			if ((y & 1) == 0)
+			{
+				memcpy(planeU + (INT64)(y / 2) * chromaPitch, rowU, dw / 2);
+				memcpy(planeV + (INT64)(y / 2) * chromaPitch, rowV, dw / 2);
+			}
+			break;
+
+		case LcPixel::RGB24:
+			for (UINT x = 0; x < dw; x++)
+			{
+				int c = 298 * ((int)rowY[x] - 16);
+				int u = (int)rowU[x / 2] - 128;
+				int v = (int)rowV[x / 2] - 128;
+				out[3 * x] = Clamp255((c + 516 * u + 128) >> 8);
+				out[3 * x + 1] = Clamp255((c - 100 * u - 208 * v + 128) >> 8);
+				out[3 * x + 2] = Clamp255((c + 409 * v + 128) >> 8);
+			}
+			break;
+
+		default:
+			return false;
+		}
+	}
+	return true;
+}
+
 void FrameReader::FillPlaceholder(BYTE* dst, LONG pitch, LcPixel kind, UINT dw, UINT dh)
 {
 	// Dark background with a phone outline and a slowly pulsing dot: "waiting for iPhone".
@@ -340,6 +472,15 @@ bool FrameReader::Render(BYTE* dst, LONG pitch, LcPixel kind, UINT width, UINT h
 
 	EnsureMappings();
 	auto section = FreshestFrame();
+
+	if (kind == LcPixel::YUY2 || kind == LcPixel::I420 || kind == LcPixel::RGB24)
+	{
+		if (section && RenderRows(section, dst, pitch, kind, width, height))
+			return true;
+		RenderRows(nullptr, dst, pitch, kind, width, height);
+		return false;
+	}
+
 	if (section && CopyFrame(section, dst, pitch, kind, width, height))
 		return true;
 
