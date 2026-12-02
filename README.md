@@ -47,7 +47,15 @@ It uses XcodeGen to generate the Xcode project from `ios/project.yml`, so no `.x
 
 Free-account installs expire after **7 days**. Re-sideload to renew.
 
-**Option B: paid Apple Developer account. The workflow signs the app and can upload it to TestFlight.** Add these under *Settings › Secrets and variables › Actions*:
+**Option B: TestFlight with an App Store Connect API key (set up for this repo).** The `testflight` job archives with automatic, cloud-managed signing and uploads every push to `main` to TestFlight. It only needs one secret:
+
+| Name | Kind | Value |
+|---|---|---|
+| `ASC_PRIVATE_KEY` | secret | Full contents of `AuthKey_4T75YGY9ZR.p8`, including the BEGIN/END lines |
+
+The bundle ID (`com.linkcam.ios`), Team ID, Key ID and Issuer ID are already set as defaults in the workflow. You can override them with the variables `IOS_BUNDLE_ID` and `IOS_TEAM_ID`, or with `ASC_KEY_ID` and `ASC_ISSUER_ID`. Builds go to the internal TestFlight group **Team**, which has automatic distribution turned on.
+
+**Option C: manual certificate and profile.** The `signed` job signs with your own certificate and provisioning profile, and can upload to TestFlight. Add these under *Settings › Secrets and variables › Actions*:
 
 | Name | Kind | Value |
 |---|---|---|
