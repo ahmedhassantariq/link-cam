@@ -1,0 +1,78 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+    tags: ["v*"]
+  pull_request:
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # only used to attach the zip to a GitHub Release on v* tags
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - uses: nuget/setup-nuget@v2
+
+      # packages.config (C++: WIL, C++/WinRT) + PackageReference (C#: QRCoder)
+      - name: Restore NuGet packages
+        run: nuget restore windows\LinkCam.sln
+
+      # Builds the C++ virtual camera / decoder DLL and checks the C# app compiles.
+      - name: Build solution (Release x64)
+        run: msbuild windows\LinkCam.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+
+      # Self-contained single-file EXE: runs on PCs without the .NET runtime installed.
+      - name: Publish LinkCam.exe
+        run: >
+          dotnet publish windows\LinkCam.App\LinkCam.App.csproj -c Release -r win-x64
+          --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:Platform=x64 -o dist\LinkCam
+
+      - name: Assemble package
+        shell: pwsh
+        run: |
+          $out = "dist\LinkCam"
+          Copy-Item windows\build\x64\Release\LinkCamVCam.dll $out
+          Copy-Item windows\scripts\install-vcam.ps1, windows\scripts\uninstall-vcam.ps1 $out
+          Copy-Item README.md, LICENSE $out
+          Copy-Item windows\LinkCamVCam\LICENSE-VCamSample.txt $out
+          @"
+          LinkCam for Windows
+          ===================
+          1. Right-click the downloaded zip > Properties > Unblock, then extract it.
+          2. Right-click install-vcam.ps1 > Run with PowerShell (asks for admin once).
+             This installs the "LinkCam" virtual camera (Windows 11).
+          3. Run LinkCam.exe, click "Pair a phone...", and scan the QR code with the iPhone app.
+          Optional: install VB-CABLE and choose "CABLE Input" to use the iPhone mic in calls.
+          "@ | Set-Content "$out\START-HERE.txt"
+          Get-ChildItem $out | Format-Table Name, Length
+          Compress-Archive -Path "$out\*" -DestinationPath dist\LinkCam-windows-x64.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinkCam-windows-x64
+          path: dist\LinkCam-windows-x64.zip
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/LinkCam-windows-x64.zip

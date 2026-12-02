@@ -12,11 +12,11 @@ iPhone (LinkCam app)                         Windows PC (LinkCam.exe)
 | Folder | What it is | How it gets built |
 |---|---|---|
 | `ios/` | SwiftUI iPhone app (iOS 17+) | **GitHub Actions** (`.github/workflows/ios.yml`) |
-| `windows/LinkCam.App` | WPF receiver app (.NET 8) | Visual Studio on your PC |
-| `windows/LinkCamVCam` | C++ DLL: virtual camera media source and H.264 decoder | Visual Studio on your PC |
+| `windows/LinkCam.App` | WPF receiver app (.NET 8) | **GitHub Actions** (`.github/workflows/windows.yml`) or Visual Studio |
+| `windows/LinkCamVCam` | C++ DLL: virtual camera media source and H.264 decoder | **GitHub Actions** or Visual Studio |
 | `docs/PROTOCOL.md` | Wire protocol, pairing, and how bitrate and sync are handled | n/a |
 
-> **Status:** first version, written without access to a Mac or Windows machine. The core C# networking, crypto and mDNS code was compiled and unit-tested. The encryption output was checked byte-for-byte against a reference implementation. The new C++ files were syntax-checked. The Swift app and the WPF UI have **not been compiled yet**. Expect to fix a few small compile errors the first time you build them.
+> **Status:** first version, written without access to a Mac or Windows machine. The core C# networking, crypto and mDNS code was compiled and unit-tested. The encryption output was checked byte-for-byte against a reference implementation. The new C++ files were syntax-checked. The Swift app and the WPF UI have **not been compiled yet**. Expect to fix a few small compile errors the first time you build them. The first GitHub Actions run of each workflow is the quickest way to find them.
 
 ---
 
@@ -60,7 +60,20 @@ The workflow reads the profile type to choose the export method:
 - **Ad Hoc profile:** a release-testing build.
 - **App Store profile:** an App Store Connect build. This is the only type that can go to TestFlight.
 
-## 2. Build the Windows app
+## 2. Get the Windows app
+
+### Option A: download it from GitHub Actions (no Visual Studio needed)
+
+The **Windows** workflow runs on every push to `main` that touches `windows/`, or by hand from the Actions tab. It builds the C++ DLL and a self-contained `LinkCam.exe`, so the PC doesn't need .NET installed. The result is the artifact **`LinkCam-windows-x64`**, a zip containing `LinkCam.exe`, `LinkCamVCam.dll`, the install scripts and `START-HERE.txt`.
+
+Push a tag such as `git tag v0.1.0 && git push --tags` and the zip is also attached to a GitHub Release.
+
+After downloading:
+1. Right-click the zip, choose **Properties › Unblock**, then extract it.
+2. Run `install-vcam.ps1`, then `LinkCam.exe`.
+3. The exe isn't code-signed, so Windows SmartScreen may warn the first time. Click *More info › Run anyway*.
+
+### Option B: build it yourself
 
 Requirements:
 - **Windows 11** for the virtual camera. On Windows 10, preview and audio still work, but meeting apps can't see the camera.
@@ -70,10 +83,10 @@ Requirements:
 2. Right-click the solution, choose **Restore NuGet Packages**, then **Build**.
    - The C++ project uses the WIL and C++/WinRT NuGet packages (`packages.config`).
    - The C# app uses only **QRCoder**.
-   - If VS asks to retarget the C++ toolset (v143 → v145), accept.
+   - The C++ project uses whatever toolset your Visual Studio has by default, so no retargeting is needed.
    - From the command line, run `powershell -File windows\scripts\build.ps1` instead.
 3. **Install the virtual camera once.** Run `windows\scripts\install-vcam.ps1`; it restarts itself as admin. It copies `LinkCamVCam.dll` to `C:\Program Files\LinkCam` and registers it with `regsvr32`. Windows' Frame Server services load this DLL, so it must not live under `C:\Users\…`.
-4. Run `windows\LinkCam.App\bin\x64\Release\net8.0-windows\LinkCam.exe`.
+4. Run `windows\LinkCam.App\bin\x64\Release\net8.0-windows\LinkCam.exe`. This build needs the .NET 8 Desktop Runtime installed.
 
 **Optional: use the phone mic in calls.** Install the free **VB-CABLE** driver from VB-Audio. In LinkCam, set *Phone audio plays on* to **CABLE Input**. In Zoom, Teams or Meet, choose **CABLE Output** as the microphone.
 

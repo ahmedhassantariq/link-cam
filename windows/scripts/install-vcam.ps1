@@ -17,8 +17,14 @@ if ([Environment]::OSVersion.Version.Build -lt 22000) {
     Write-Warning "The virtual camera needs Windows 11 (MFCreateVirtualCamera). Video preview and audio still work."
 }
 
-$source = Join-Path $PSScriptRoot "..\build\x64\$Configuration\LinkCamVCam.dll"
-if (-not (Test-Path $source)) { throw "Not found: $source. Build the solution (x64, $Configuration) first." }
+# Works both from the repo (after building) and from the downloaded release zip (DLL next to this script).
+$candidates = @(
+    (Join-Path $PSScriptRoot "LinkCamVCam.dll"),
+    (Join-Path $PSScriptRoot "..\LinkCamVCam.dll"),
+    (Join-Path $PSScriptRoot "..\build\x64\$Configuration\LinkCamVCam.dll")
+)
+$source = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $source) { throw "LinkCamVCam.dll not found. Build the solution (x64, $Configuration) first, or run this from the release zip." }
 
 $target = Join-Path $env:ProgramFiles "LinkCam"
 New-Item -ItemType Directory -Force -Path $target | Out-Null
