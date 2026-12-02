@@ -18,8 +18,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Always runs. Produces an unsigned .ipa you can sideload (Sideloadly / AltStore with a free Apple ID).
+  # Unsigned .ipa for sideloading (Sideloadly / AltStore). Runs on pull requests (as a compile check),
+  # or on every push if the repository variable BUILD_UNSIGNED_IPA is "true".
   unsigned:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || vars.BUILD_UNSIGNED_IPA == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
     env:
@@ -63,12 +65,12 @@ jobs:
           path: ios/out/LinkCam-unsigned.ipa
           if-no-files-found: error
 
-  # Runs only when signing secrets are configured (see README › "Signed builds & TestFlight").
+  # Manual certificate + profile signing. Only runs if the repository variable IOS_MANUAL_SIGNING is "true"
+  # (otherwise it would hold a Mac runner just to skip). Most people use the testflight job instead.
   signed:
     runs-on: macos-latest
     timeout-minutes: 45
-    needs: unsigned
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && vars.IOS_MANUAL_SIGNING == 'true'
     env:
       HAS_SIGNING: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 != '' && secrets.IOS_PROVISIONING_PROFILE_BASE64 != '' }}
       HAS_ASC: ${{ secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_PRIVATE_KEY != '' }}
@@ -219,7 +221,6 @@ jobs:
   testflight:
     runs-on: macos-latest
     timeout-minutes: 60
-    needs: unsigned
     if: github.event_name != 'pull_request'
     env:
       HAS_KEY: ${{ secrets.ASC_PRIVATE_KEY != '' }}
