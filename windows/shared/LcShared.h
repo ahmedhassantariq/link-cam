@@ -1,16 +1,20 @@
 #pragma once
 #include <cstdint>
 
-// Shared-memory frame slot between LinkCam.exe (writer) and the virtual camera media source
-// running inside the Windows Frame Server service (reader).
+// Shared-memory frame slot between LinkCam.exe (writer) and the virtual cameras (readers).
 //
-// The media source (running as LOCAL SERVICE, which has SeCreateGlobalPrivilege) creates the
-// section in the Global namespace with a DACL that lets the user's LinkCam.exe open it.
-// LinkCam.exe opens it, and keeps retrying until a camera app opens the virtual camera.
+// Windows 11 (Media Foundation virtual camera): the media source runs inside the Frame Server service
+// (session 0, LOCAL SERVICE, which may create Global objects). It creates LC_SHM_NAME with a DACL that
+// lets the user's LinkCam.exe open it; LinkCam.exe keeps retrying until a camera app opens the camera.
 //
+// Windows 10 (DirectShow filter): the filter runs inside the camera app, in the user's session.
+// LinkCam.exe creates LC_SHM_LOCAL_NAME at startup and the filter opens it.
+//
+// LinkCam.exe writes every frame to both sections (when they exist).
 // Layout must match windows/LinkCam.App/Media/VirtualCameraSink.cs.
 
 #define LC_SHM_NAME L"Global\\LinkCamVCamFrame_v1"
+#define LC_SHM_LOCAL_NAME L"Local\\LinkCamFrame_v1"
 #define LC_FRAME_MAGIC 0x4643564Cu // "LVCF"
 #define LC_FRAME_VERSION 1u
 #define LC_MAX_WIDTH 1920u

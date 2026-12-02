@@ -12,11 +12,14 @@ public abstract record ConnectTarget(string Name)
 {
     public sealed record Wifi(string DisplayName, IPAddress Address, int Port) : ConnectTarget(DisplayName);
     public sealed record Usb(string DisplayName, int DeviceId, string Serial) : ConnectTarget(DisplayName);
+    /// <summary>Android phone over USB via `adb forward`.</summary>
+    public sealed record Adb(string DisplayName, string Serial) : ConnectTarget(DisplayName);
 
     public string Describe() => this switch
     {
         Wifi w => $"{w.Name} (Wi-Fi {w.Address})",
         Usb u => $"{u.Name} (USB)",
+        Adb a => $"{a.Name} (USB/adb)",
         _ => Name,
     };
 }
@@ -80,6 +83,19 @@ public sealed class PhoneClient : IAsyncDisposable
             case ConnectTarget.Usb u:
                 tcp = await UsbMux.ConnectAsync(u.DeviceId, LinkCamProtocol.Port, token).ConfigureAwait(false);
                 tcp.ReceiveBufferSize = 1 << 20;
+                break;
+            case ConnectTarget.Adb a:
+                await Net.Adb.ForwardAsync(a.Serial, LinkCamProtocol.Port, token).ConfigureAwait(false);
+                tcp = new TcpClient(AddressFamily.InterNetwork) { NoDelay = true, ReceiveBufferSize = 1 << 20 };
+                try
+                {
+                    await tcp.ConnectAsync(IPAddress.Loopback, Net.Adb.LocalPort, token).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is SocketException or OperationCanceledException)
+                {
+                    tcp.Dispose();
+                    throw new IOException("Couldn't reach the phone over USB. Is the LinkCam app running on it?", e);
+                }
                 break;
             default:
                 throw new ArgumentException("Unknown target");

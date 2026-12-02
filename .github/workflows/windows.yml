@@ -34,9 +34,13 @@ jobs:
       - name: Restore NuGet packages
         run: nuget restore windows\LinkCam.sln
 
-      # Builds the C++ virtual camera / decoder DLL and checks the C# app compiles.
+      # Builds the C++ cameras/decoder (x64) and checks the C# app compiles.
       - name: Build solution (Release x64)
         run: msbuild windows\LinkCam.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+
+      # 32-bit DirectShow camera for 32-bit apps on Windows 10.
+      - name: Build DirectShow camera (Release Win32)
+        run: msbuild windows\LinkCamDShow\LinkCamDShow.vcxproj /p:Configuration=Release /p:Platform=Win32 /m /v:minimal
 
       # Self-contained single-file EXE: runs on PCs without the .NET runtime installed.
       - name: Publish LinkCam.exe
@@ -50,15 +54,19 @@ jobs:
         run: |
           $out = "dist\LinkCam"
           Copy-Item windows\build\x64\Release\LinkCamVCam.dll $out
+          Copy-Item windows\build\x64\Release\LinkCamDShow.dll $out
+          Copy-Item windows\build\x86\Release\LinkCamDShow32.dll $out
           Copy-Item windows\scripts\install-vcam.ps1, windows\scripts\uninstall-vcam.ps1 $out
           Copy-Item README.md, LICENSE $out
           Copy-Item windows\LinkCamVCam\LICENSE-VCamSample.txt $out
+          Copy-Item windows\third_party\baseclasses\LICENSE-Microsoft.txt "$out\LICENSE-DirectShow-BaseClasses.txt"
           @"
           LinkCam for Windows
           ===================
           1. Right-click the downloaded zip > Properties > Unblock, then extract it.
           2. Right-click install-vcam.ps1 > Run with PowerShell (asks for admin once).
-             This installs the "LinkCam" virtual camera (Windows 11).
+             This installs the "LinkCam" virtual camera (Windows 11: Media Foundation,
+             Windows 10: DirectShow - works in Zoom, Teams, Skype, Chrome/Edge, OBS).
           3. Run LinkCam.exe, click "Pair a phone...", and scan the QR code with the iPhone app.
           Optional: install VB-CABLE and choose "CABLE Input" to use the iPhone mic in calls.
           "@ | Set-Content "$out\START-HERE.txt"

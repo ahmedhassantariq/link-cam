@@ -1,9 +1,10 @@
 # LinkCam wire protocol (v1)
 
-The **iPhone is the server** and listens on TCP port **47800**. The **PC is the client**. It reaches the phone in one of two ways:
+The **phone (iPhone or Android) is the server** and listens on TCP port **47800**. The **PC is the client**. It reaches the phone in one of these ways:
 
-- **Wi-Fi:** the PC finds the phone through Bonjour (`_linkcam._tcp`) or by typing its IP address, then connects directly.
-- **USB:** the PC asks Apple's usbmux service (`127.0.0.1:27015`, part of "Apple Mobile Device Service") to tunnel to port 47800 on the phone over the cable.
+- **Wi-Fi:** the PC finds the phone through Bonjour / Android NSD (`_linkcam._tcp`) or by typing its IP address, then connects directly.
+- **USB, iPhone:** the PC asks Apple's usbmux service (`127.0.0.1:27015`, part of "Apple Mobile Device Service") to tunnel to port 47800 on the phone over the cable.
+- **USB, Android:** the PC runs `adb forward tcp:47810 tcp:47800` and connects to `127.0.0.1:47810`.
 
 Both paths carry exactly the same byte stream.
 
@@ -50,7 +51,7 @@ The GCM nonce is `00 00 00 00 ‖ u64 big-endian counter`. Each direction keeps 
 | `0x40 Ping` | PC → phone | 8 opaque bytes (the PC's send time) |
 | `0x41 Pong` | phone → PC | The same 8 bytes, echoed back. The PC uses this to measure round-trip time. |
 
-Video and audio timestamps both come from the iPhone's host clock. The PC uses them to keep audio and video in sync.
+Video and audio timestamps both come from one phone clock: the host clock on iPhone, `elapsedRealtime` on Android. The PC uses them to keep audio and video in sync.
 
 ### Control commands
 

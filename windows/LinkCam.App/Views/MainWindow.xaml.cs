@@ -85,6 +85,8 @@ public partial class MainWindow : Window
             {
                 "usb" when !string.IsNullOrEmpty(_settings.LastUsbSerial) =>
                     new ConnectTarget.Usb(_settings.LastName ?? "iPhone", 0, _settings.LastUsbSerial!),
+                "adb" when !string.IsNullOrEmpty(_settings.LastUsbSerial) =>
+                    new ConnectTarget.Adb(_settings.LastName ?? "Android", _settings.LastUsbSerial!),
                 "wifi" when IPAddress.TryParse(_settings.LastAddress, out var ip) =>
                     new ConnectTarget.Wifi(_settings.LastName ?? "iPhone", ip, LinkCamProtocol.Port),
                 _ => null,
@@ -127,6 +129,7 @@ public partial class MainWindow : Window
         try
         {
             var usbTask = UsbMux.ListDevicesAsync(CancellationToken.None);
+            var adbTask = Adb.ListDevicesAsync(CancellationToken.None);
             var wifiTask = Discovery.BrowseAsync(TimeSpan.FromSeconds(2.5), CancellationToken.None);
             try
             {
@@ -139,6 +142,15 @@ public partial class MainWindow : Window
             catch
             {
                 // Apple Mobile Device Service not installed: USB unavailable, Wi-Fi still works.
+            }
+            try
+            {
+                foreach (var d in await adbTask)
+                    entries.Add(new PhoneEntry($"🔌  {d.Model} via USB (adb)", new ConnectTarget.Adb(d.Model, d.Serial)));
+            }
+            catch
+            {
+                // adb not installed or USB debugging off
             }
             try
             {
@@ -204,7 +216,7 @@ public partial class MainWindow : Window
             RememberTarget(target, client.DeviceName);
             EnsureAudioOutput();
 
-            StatusText.Text = $"Connected to {client.DeviceName} ({(target is ConnectTarget.Usb ? "USB" : "Wi-Fi")})";
+            StatusText.Text = $"Connected to {client.DeviceName} ({(target is ConnectTarget.Wifi ? "Wi-Fi" : "USB")})";
             PreviewOverlay.Text = "Waiting for video…";
             WarningText.Text = "";
             DisconnectButton.IsEnabled = true;
@@ -302,6 +314,11 @@ public partial class MainWindow : Window
                 _settings.LastTargetKind = "usb";
                 _settings.LastUsbSerial = u.Serial;
                 _settings.LastName = u.Name;
+                break;
+            case ConnectTarget.Adb a:
+                _settings.LastTargetKind = "adb";
+                _settings.LastUsbSerial = a.Serial;
+                _settings.LastName = a.Name;
                 break;
         }
         _settings.Save();
@@ -458,9 +475,11 @@ public partial class MainWindow : Window
     {
         if (_sink.CameraStarted)
         {
-            VcamStatus.Text = _sink.Connected
-                ? "On. Choose “LinkCam” as the camera in Zoom, Teams, Meet or the Camera app."
-                : "On. It appears as “LinkCam” in camera lists (it shows a placeholder until a phone connects).";
+            VcamStatus.Text = _sink.ActiveKind == "DirectShow"
+                ? "On (Windows 10 DirectShow camera). Choose “LinkCam” in Zoom, Teams, Skype or your browser. The built-in Windows Camera app can't use DirectShow cameras."
+                : _sink.Connected
+                    ? "On. Choose “LinkCam” as the camera in Zoom, Teams, Meet or the Camera app."
+                    : "On. It appears as “LinkCam” in camera lists (it shows a placeholder until a phone connects).";
         }
 
         if (_client == null)

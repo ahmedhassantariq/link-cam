@@ -1,7 +1,7 @@
 <Window x:Class="LinkCam.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="LinkCam — iPhone webcam" Height="700" Width="1200" MinWidth="1000" MinHeight="580"
+        Title="LinkCam — phone as webcam" Height="700" Width="1200" MinWidth="1000" MinHeight="580"
         Background="#F4F5F7" FontFamily="Segoe UI" FontSize="13"
         WindowStartupLocation="CenterScreen">
     <Grid Margin="14">
@@ -15,7 +15,7 @@
         <DockPanel Grid.Column="0" Margin="0,0,14,0">
             <TextBlock DockPanel.Dock="Top" Text="Phones" Style="{StaticResource Header}" Margin="0,0,0,6" />
             <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"
-                       Text="Open LinkCam on your iPhone. Phones on the same Wi-Fi or plugged in by USB appear here." />
+                       Text="Open LinkCam on your iPhone or Android phone. Phones on the same Wi-Fi or plugged in by USB appear here." />
 
             <StackPanel DockPanel.Dock="Bottom">
                 <TextBlock Text="Or connect by IP address" Style="{StaticResource Label}" />
@@ -64,7 +64,7 @@
         <!-- Right: settings -->
         <ScrollViewer Grid.Column="2" Margin="14,0,0,0" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <TextBlock Text="iPhone camera" Style="{StaticResource Header}" Margin="0,0,0,4" />
+                <TextBlock Text="Phone camera" Style="{StaticResource Header}" Margin="0,0,0,4" />
                 <StackPanel x:Name="PhoneControls" IsEnabled="False">
                     <TextBlock Text="Lens" Style="{StaticResource Label}" />
                     <ComboBox x:Name="LensBox" DisplayMemberPath="Name" SelectionChanged="Lens_Changed" />

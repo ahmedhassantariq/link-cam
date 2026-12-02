@@ -5,9 +5,9 @@ namespace LinkCam.Core;
 /// <summary>Small user preferences file in %APPDATA%\LinkCam\settings.json.</summary>
 public sealed class AppSettings
 {
-    public string? LastTargetKind { get; set; }   // "wifi" | "usb"
+    public string? LastTargetKind { get; set; }   // "wifi" | "usb" (iPhone) | "adb" (Android)
     public string? LastAddress { get; set; }      // IP for Wi-Fi
-    public string? LastUsbSerial { get; set; }
+    public string? LastUsbSerial { get; set; }    // iPhone serial or adb serial
     public string? LastName { get; set; }
     public string? AudioDevice { get; set; }      // waveOut device name, null = auto
     public int AvOffsetMs { get; set; }           // + delays audio, - delays video

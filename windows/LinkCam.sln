@@ -5,6 +5,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "LinkCamVCam", "LinkCamVCam\LinkCamVCam.vcxproj", "{8F3C2B71-5D0E-4C3A-9B7E-2A4D6C1E9F01}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "LinkCamDShow", "LinkCamDShow\LinkCamDShow.vcxproj", "{6D1E8A43-9B2C-4F7A-8E51-3C0B7D2A4E92}"
+EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "LinkCam.App", "LinkCam.App\LinkCam.App.csproj", "{4B7E1F0A-2C3D-4E5F-8A9B-0C1D2E3F4A5B}"
 	ProjectSection(ProjectDependencies) = postProject
 		{8F3C2B71-5D0E-4C3A-9B7E-2A4D6C1E9F01} = {8F3C2B71-5D0E-4C3A-9B7E-2A4D6C1E9F01}
@@ -24,6 +26,10 @@ Global
 		{4B7E1F0A-2C3D-4E5F-8A9B-0C1D2E3F4A5B}.Debug|x64.Build.0 = Debug|x64
 		{4B7E1F0A-2C3D-4E5F-8A9B-0C1D2E3F4A5B}.Release|x64.ActiveCfg = Release|x64
 		{4B7E1F0A-2C3D-4E5F-8A9B-0C1D2E3F4A5B}.Release|x64.Build.0 = Release|x64
+		{6D1E8A43-9B2C-4F7A-8E51-3C0B7D2A4E92}.Debug|x64.ActiveCfg = Debug|x64
+		{6D1E8A43-9B2C-4F7A-8E51-3C0B7D2A4E92}.Debug|x64.Build.0 = Debug|x64
+		{6D1E8A43-9B2C-4F7A-8E51-3C0B7D2A4E92}.Release|x64.ActiveCfg = Release|x64
+		{6D1E8A43-9B2C-4F7A-8E51-3C0B7D2A4E92}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

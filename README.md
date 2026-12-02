@@ -1,22 +1,25 @@
-# LinkCam: use your iPhone as a Windows webcam and microphone over Wi-Fi or USB
+# LinkCam: use your iPhone or Android phone as a Windows webcam and microphone over Wi-Fi or USB
 
 ```
 iPhone (LinkCam app)                         Windows PC (LinkCam.exe)
 ┌──────────────────────────┐   Wi-Fi (Bonjour)   ┌───────────────────────────────┐
 │ Camera → H.264 (HW)      │ ───────────────────▶ │ H.264 decode (Media Foundation)│
 │ Mic → 48 kHz PCM         │   or USB (usbmux)    │ Jitter buffer + A/V sync       │──▶ "LinkCam" virtual camera (Win 11)
-│ AES-GCM, adaptive bitrate│ ◀─────────────────── │ Remote controls, stats         │──▶ Speakers or VB-CABLE "mic"
-└──────────────────────────┘   control / pings    └───────────────────────────────┘
+│ AES-GCM, adaptive bitrate│ ◀─────────────────── │ Remote controls, stats         │──▶ "LinkCam" DirectShow camera (Win 10)
+└──────────────────────────┘   control / pings    └───────────────────────────────┘──▶ Speakers or VB-CABLE "mic"
 ```
 
 | Folder | What it is | How it gets built |
 |---|---|---|
 | `ios/` | SwiftUI iPhone app (iOS 17+) | **GitHub Actions** (`.github/workflows/ios.yml`) |
+| `android/` | Kotlin Android app (Android 8.0+) | **GitHub Actions** (`.github/workflows/android.yml`) |
 | `windows/LinkCam.App` | WPF receiver app (.NET 8) | **GitHub Actions** (`.github/workflows/windows.yml`) or Visual Studio |
-| `windows/LinkCamVCam` | C++ DLL: virtual camera media source and H.264 decoder | **GitHub Actions** or Visual Studio |
+| `windows/LinkCamVCam` | C++ DLL: Windows 11 virtual camera media source and H.264 decoder | **GitHub Actions** or Visual Studio |
+| `windows/LinkCamDShow` | C++ DLL: Windows 10 DirectShow virtual camera (64-bit and 32-bit) | **GitHub Actions** or Visual Studio |
+| `windows/shared` | Frame reader shared by both cameras (scaling, letterboxing, placeholder) | n/a |
 | `docs/PROTOCOL.md` | Wire protocol, pairing, and how bitrate and sync are handled | n/a |
 
-> **Status:** first version, written without access to a Mac or Windows machine. The core C# networking, crypto and mDNS code was compiled and unit-tested. The encryption output was checked byte-for-byte against a reference implementation. The new C++ files were syntax-checked. The Swift app and the WPF UI have **not been compiled yet**. Expect to fix a few small compile errors the first time you build them. The first GitHub Actions run of each workflow is the quickest way to find them.
+> **Status:** first version, written without access to a Mac or Windows machine. The core C# networking, crypto and mDNS code was compiled and unit-tested. The encryption output was checked byte-for-byte against a reference implementation. The new C++ files were syntax-checked. The Swift app, the Android app, the WPF UI and the Windows 10 DirectShow camera have **not been compiled yet**. The Android app's encryption was checked on the JVM against the same reference output. Expect to fix a few small compile errors the first time you build them. The first GitHub Actions run of each workflow is the quickest way to find them.
 
 ---
 
@@ -60,6 +63,30 @@ The workflow reads the profile type to choose the export method:
 - **Ad Hoc profile:** a release-testing build.
 - **App Store profile:** an App Store Connect build. This is the only type that can go to TestFlight.
 
+## 1b. Build the Android app
+
+The **Android** workflow runs on every push to `main` that touches `android/`, or by hand from the Actions tab. It produces the artifact **`LinkCam-android-apk`** containing `LinkCam-release.apk` and `LinkCam-debug.apk`. Push a `v*` tag and the release APK is also attached to a GitHub Release.
+
+**Installing it:**
+1. Download the artifact, unzip it, and copy `LinkCam-release.apk` to the phone (or open the GitHub page on the phone).
+2. Tap the APK. Allow "Install unknown apps" for your browser or file manager when Android asks.
+3. Open LinkCam and allow Camera, Microphone and Notifications.
+
+There's no 7-day limit like a free Apple ID.
+
+**Signing:** without secrets, the release APK is signed with a debug key, which is fine for sideloading. To publish, or to keep a stable signature across builds, add these to GitHub:
+
+| Name | Kind | Value |
+|---|---|---|
+| `ANDROID_KEYSTORE_BASE64` | secret | `base64 -w0 release.jks` |
+| `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | secrets | Your keystore details |
+| `ANDROID_APPLICATION_ID` | variable | Optional. Defaults to `com.linkcam.app`. |
+
+**How Android differs from the iPhone app:**
+- It **keeps streaming with the screen off or while you use other apps**, through a foreground service with a "LinkCam" notification that has a Stop button. iOS can't do this.
+- **USB mode:** turn on *Developer options › USB debugging* on the phone and install Google's **Platform-Tools** (`adb.exe`) on the PC. The Windows app looks for it on PATH, in the Android SDK folder, or next to `LinkCam.exe`. The phone then appears as "via USB (adb)".
+- No background blur, Center Stage or Apple video effects. Lens is Back or Front; ultra-wide is reached through zoom on phones that support it.
+
 ## 2. Get the Windows app
 
 ### Option A: download it from GitHub Actions (no Visual Studio needed)
@@ -76,7 +103,7 @@ After downloading:
 ### Option B: build it yourself
 
 Requirements:
-- **Windows 11** for the virtual camera. On Windows 10, preview and audio still work, but meeting apps can't see the camera.
+- **Windows 10 or 11.** Windows 11 uses the Media Foundation virtual camera. Windows 10 uses a DirectShow virtual camera.
 - **Visual Studio 2022 or newer** with the workloads **Desktop development with C++** and **.NET desktop development**.
 
 1. Open `windows/LinkCam.sln`. Set the configuration to **Release | x64**.
@@ -85,7 +112,10 @@ Requirements:
    - The C# app uses only **QRCoder**.
    - The C++ project uses whatever toolset your Visual Studio has by default, so no retargeting is needed.
    - From the command line, run `powershell -File windows\scripts\build.ps1` instead.
-3. **Install the virtual camera once.** Run `windows\scripts\install-vcam.ps1`; it restarts itself as admin. It copies `LinkCamVCam.dll` to `C:\Program Files\LinkCam` and registers it with `regsvr32`. Windows' Frame Server services load this DLL, so it must not live under `C:\Users\…`.
+3. **Install the virtual camera once.** Run `windows\scripts\install-vcam.ps1`; it restarts itself as admin. It copies the camera DLLs to `C:\Program Files\LinkCam` and registers them with `regsvr32`.
+   - **Windows 11:** registers `LinkCamVCam.dll`. Windows' Frame Server services load it, so it must not live under `C:\Users\…`.
+   - **Windows 10:** registers `LinkCamDShow.dll` and `LinkCamDShow32.dll`. To get the 32-bit one when building yourself, also build `LinkCamDShow` for **Win32**.
+   - Use `-Mode dshow`, `mf` or `both` to override the automatic choice.
 4. Run `windows\LinkCam.App\bin\x64\Release\net8.0-windows\LinkCam.exe`. This build needs the .NET 8 Desktop Runtime installed.
 
 **Optional: use the phone mic in calls.** Install the free **VB-CABLE** driver from VB-Audio. In LinkCam, set *Phone audio plays on* to **CABLE Input**. In Zoom, Teams or Meet, choose **CABLE Output** as the microphone.
@@ -94,9 +124,9 @@ Requirements:
 
 ## 3. First use
 
-1. Open **LinkCam** on the iPhone and allow Camera, Microphone and Local Network access.
-2. On the PC, click **Pair a phone…**. On the iPhone, tap **Pair with a PC** and scan the QR code.
-3. The phone appears in the PC's list, either by Wi-Fi name or as *iPhone via USB*. Double-click it.
+1. Open **LinkCam** on the phone and allow the permissions it asks for (Camera, Microphone, and Local Network on iPhone or Notifications on Android).
+2. On the PC, click **Pair a phone…**. On the phone, tap **Pair with a PC** and scan the QR code.
+3. The phone appears in the PC's list, by Wi-Fi name, as *iPhone via USB*, or as *… via USB (adb)*. Double-click it.
 4. In your meeting app, choose the camera **LinkCam**.
 
 If the phone doesn't appear:
@@ -113,24 +143,23 @@ If the phone doesn't appear:
 | **Latency ~100–200 ms** | VideoToolbox real-time mode with low-latency rate control and no B-frames (`H264Encoder.swift`). Media Foundation decoder in low-latency mode (`Exports.cpp`). Adaptive jitter buffer of 70–400 ms (`SyncClock.cs`). Round-trip time is shown in the PC app. |
 | **Audio/video sync** | One timestamp clock from the phone for both streams. A shared playout clock on the PC. Audio is scheduled ahead by the sound device's queue latency. A ±300 ms **A/V offset** slider (`MediaPipeline.cs`). |
 | **Wi-Fi quality / adaptive bitrate** | The phone measures its unsent backlog: it lowers bitrate by 30% under congestion and raises it by 15% when the link is clear. If the backlog keeps growing, it stops sending frames and restarts from a fresh keyframe. The PC requests a keyframe if decoding fails or falls behind. There's a max-bitrate setting, and the PC shows a hint when Wi-Fi is struggling (`StreamServer.swift`). |
-| **USB cable mode** | The PC opens a tunnel to the phone through Apple's usbmux service (`UsbMux.cs`). The phone side is the same TCP server. The PC finds the phone by serial number, so re-plugging works. |
+| **USB cable mode** | **iPhone:** the PC opens a tunnel to the phone through Apple's usbmux service (`UsbMux.cs`). **Android:** the PC runs `adb forward` (`Adb.cs`). In both cases the phone side is the same TCP server, and the PC finds the phone by serial number, so re-plugging works. |
 | **Pairing: auto-discovery + QR** | Bonjour `_linkcam._tcp`, found through both Windows' DNS-SD API and a direct mDNS query (`Discovery.cs`). QR pairing shares a 32-byte key (`PairWindow`, `QRScannerView.swift`). Manual IP entry as a fallback. Reconnects automatically. |
 | **Encryption** | HKDF-SHA256 key derivation and AES-256-GCM per direction. Unpaired PCs are rejected. The key is stored in the iPhone Keychain and in Windows DPAPI. |
-| **App must stay in the foreground** | iOS pauses the camera in the background. The phone tells the PC right away, and the PC shows a "Paused on iPhone" warning while the virtual camera shows the last frame dimmed. The screen never auto-locks, and there's a **Dim screen** button. Split View camera access is used where iOS supports it. |
+| **App must stay in the foreground** | Android doesn't need this: a foreground service keeps the camera, Wi-Fi and CPU awake. iOS pauses the camera in the background. The phone tells the PC right away, and the PC shows a "Paused on iPhone" warning while the virtual camera shows the last frame dimmed. The screen never auto-locks, and there's a **Dim screen** button. Split View camera access is used where iOS supports it. |
 | **Battery / heat** | Battery level and charging state are shown on the PC with a low-battery warning. Thermal state is reported, and at *serious* or *critical* the phone lowers frame rate, bitrate and resolution automatically. |
 | **Mic on Windows (no virtual mic driver)** | The audio output can be routed to VB-CABLE, which apps then see as a microphone. LinkCam picks CABLE Input automatically if it's installed. |
-| **Virtual camera on Windows 11** | `MFCreateVirtualCamera` with a media source based on *VCamSample* (MIT). Frames are passed through shared memory. It offers 1080p, 720p and 360p NV12 plus RGB32, letterboxed to fit, and shows a placeholder when no phone is connected. |
+| **Virtual camera** | **Windows 11:** `MFCreateVirtualCamera` with a media source based on *VCamSample* (MIT). **Windows 10:** a DirectShow capture filter, 64-bit and 32-bit, built on Microsoft's DirectShow base classes (MIT). Both read frames from shared memory. They offer 1080p, 720p and 360p NV12 plus RGB32, letterboxed to fit, and show a placeholder when no phone is connected. |
 | **Selling points** | Lens picker (ultra-wide, wide, telephoto, front), zoom, torch, Center Stage where supported, background blur on the phone (Vision person segmentation), Apple's Portrait and Studio Light video effects, and a portrait or landscape picture that follows how the phone is held. All of these can be controlled from the PC. |
 
 ## Known limitations / next steps
 
 - Untested build: see *Status* above.
-- The virtual camera requires Windows 11. On Windows 10 you'd need a DirectShow filter instead.
+- **Windows 10 DirectShow camera:** works in Zoom, Teams, Skype, Chrome/Edge (Google Meet), OBS and Discord. It does **not** appear in the built-in Windows Camera app or other Store (UWP) apps, which only see real cameras on Windows 10. This is the same limitation as OBS's virtual camera.
 - The upstream VCamSample project reports a case in Microsoft Teams where its virtual camera shows in Teams' own preview but isn't sent to the other people on the call. Test Teams early. Zoom, Meet, OBS and the Windows Camera app are expected to work.
 - Phone audio is sent as uncompressed PCM (768 kbps). Opus would save bandwidth on weak Wi-Fi.
 - Video is sent over TCP. A UDP or QUIC transport would handle packet loss on poor Wi-Fi better.
-- Android support can reuse the whole Windows side. An Android app only needs to implement `docs/PROTOCOL.md`.
 
 ## Licenses
 
-LinkCam code is MIT licensed (`LICENSE`). `windows/LinkCamVCam` is derived from [VCamSample](https://github.com/smourier/VCamSample) by Simon Mourier (MIT); see `windows/LinkCamVCam/LICENSE-VCamSample.txt`.
+LinkCam code is MIT licensed (`LICENSE`). `windows/LinkCamVCam` is derived from [VCamSample](https://github.com/smourier/VCamSample) by Simon Mourier (MIT); see `windows/LinkCamVCam/LICENSE-VCamSample.txt`. `windows/third_party/baseclasses` holds Microsoft's DirectShow base classes from [Windows-classic-samples](https://github.com/microsoft/Windows-classic-samples) (MIT); see `LICENSE-Microsoft.txt` there.
