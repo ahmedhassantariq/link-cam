@@ -1,0 +1,15 @@
+EXPORTS
+
+DllCanUnloadNow		PRIVATE
+DllGetClassObject	PRIVATE
+DllRegisterServer	PRIVATE
+DllUnregisterServer	PRIVATE
+
+lc_decoder_create
+lc_decoder_decode
+lc_decoder_receive
+lc_decoder_flush
+lc_decoder_destroy
+lc_vcam_start
+lc_vcam_stop
+lc_vcam_is_registered

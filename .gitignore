@@ -1,0 +1,17 @@
+# Xcode / XcodeGen (project is generated in CI from ios/project.yml)
+ios/*.xcodeproj/
+ios/build/
+ios/out/
+ios/LinkCam/Info.plist
+DerivedData/
+*.xcuserstate
+.DS_Store
+
+# Visual Studio / .NET / C++
+windows/build/
+windows/packages/
+**/bin/
+**/obj/
+.vs/
+*.user
+*.aps

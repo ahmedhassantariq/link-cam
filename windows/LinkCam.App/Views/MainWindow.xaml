@@ -1,0 +1,129 @@
+<Window x:Class="LinkCam.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="LinkCam — iPhone webcam" Height="700" Width="1200" MinWidth="1000" MinHeight="580"
+        Background="#F4F5F7" FontFamily="Segoe UI" FontSize="13"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="14">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="270" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="290" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Left: phones -->
+        <DockPanel Grid.Column="0" Margin="0,0,14,0">
+            <TextBlock DockPanel.Dock="Top" Text="Phones" Style="{StaticResource Header}" Margin="0,0,0,6" />
+            <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"
+                       Text="Open LinkCam on your iPhone. Phones on the same Wi-Fi or plugged in by USB appear here." />
+
+            <StackPanel DockPanel.Dock="Bottom">
+                <TextBlock Text="Or connect by IP address" Style="{StaticResource Label}" />
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Connect" Click="ConnectIp_Click" Margin="6,0,0,0" Padding="10,3" />
+                    <TextBox x:Name="IpBox" Padding="4,3" ToolTip="Shown in the iPhone app, e.g. 192.168.1.23" />
+                </DockPanel>
+                <Button Content="Pair a phone…" Click="Pair_Click" Margin="0,14,0,0" Padding="10,7" FontWeight="SemiBold" />
+                <TextBlock Style="{StaticResource Hint}"
+                           Text="First time? Click Pair, then scan the QR code with the LinkCam iPhone app." />
+            </StackPanel>
+
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                <Button x:Name="ConnectButton" Content="Connect" Click="Connect_Click" Padding="16,6" />
+                <Button x:Name="DisconnectButton" Content="Disconnect" Click="Disconnect_Click" Padding="12,6" Margin="8,0,0,0" IsEnabled="False" />
+                <Button Content="⟳" Click="Refresh_Click" Padding="10,6" Margin="8,0,0,0" ToolTip="Search again" />
+            </StackPanel>
+
+            <Grid>
+                <ListBox x:Name="PhoneList" DisplayMemberPath="Label" MouseDoubleClick="PhoneList_DoubleClick" />
+                <TextBlock x:Name="SearchingText" Text="Searching…" Foreground="#888" Margin="10" IsHitTestVisible="False" />
+            </Grid>
+        </DockPanel>
+
+        <!-- Center: preview -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock x:Name="StatusText" Text="Not connected" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <Border Grid.Row="1" Background="Black" CornerRadius="8" Margin="0,10" ClipToBounds="True">
+                <Grid>
+                    <Image x:Name="PreviewImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="LowQuality" />
+                    <TextBlock x:Name="PreviewOverlay" Text="No video" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="#AAA" FontSize="18" TextAlignment="Center" TextWrapping="Wrap" Margin="20" />
+                </Grid>
+            </Border>
+            <StackPanel Grid.Row="2">
+                <TextBlock x:Name="WarningText" Foreground="#B45309" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock x:Name="StatsText" Foreground="#555" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Right: settings -->
+        <ScrollViewer Grid.Column="2" Margin="14,0,0,0" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="iPhone camera" Style="{StaticResource Header}" Margin="0,0,0,4" />
+                <StackPanel x:Name="PhoneControls" IsEnabled="False">
+                    <TextBlock Text="Lens" Style="{StaticResource Label}" />
+                    <ComboBox x:Name="LensBox" DisplayMemberPath="Name" SelectionChanged="Lens_Changed" />
+
+                    <TextBlock Text="Resolution" Style="{StaticResource Label}" />
+                    <ComboBox x:Name="ResolutionBox" SelectionChanged="Resolution_Changed">
+                        <ComboBoxItem Content="720p" />
+                        <ComboBoxItem Content="1080p" />
+                    </ComboBox>
+
+                    <TextBlock Text="Frame rate" Style="{StaticResource Label}" />
+                    <ComboBox x:Name="FpsBox" SelectionChanged="Fps_Changed">
+                        <ComboBoxItem Content="15" />
+                        <ComboBoxItem Content="24" />
+                        <ComboBoxItem Content="30" />
+                    </ComboBox>
+
+                    <TextBlock Text="Max bitrate" Style="{StaticResource Label}" />
+                    <ComboBox x:Name="BitrateBox" SelectionChanged="Bitrate_Changed">
+                        <ComboBoxItem Content="Auto" Tag="0" />
+                        <ComboBoxItem Content="2 Mbps (weak Wi-Fi)" Tag="2000" />
+                        <ComboBoxItem Content="4 Mbps" Tag="4000" />
+                        <ComboBoxItem Content="8 Mbps" Tag="8000" />
+                        <ComboBoxItem Content="12 Mbps (USB)" Tag="12000" />
+                    </ComboBox>
+                    <TextBlock Style="{StaticResource Hint}" Text="LinkCam lowers the bitrate automatically when Wi-Fi gets congested." />
+
+                    <TextBlock Text="Zoom" Style="{StaticResource Label}" />
+                    <Slider x:Name="ZoomSlider" Minimum="1" Maximum="5" Value="1" TickFrequency="0.5" IsSnapToTickEnabled="False"
+                            ValueChanged="Zoom_Changed" />
+
+                    <CheckBox x:Name="MicCheck" Content="Send microphone" Margin="0,10,0,0" Click="Mic_Click" />
+                    <CheckBox x:Name="BlurCheck" Content="Background blur" Margin="0,6,0,0" Click="Blur_Click" />
+                    <CheckBox x:Name="CenterStageCheck" Content="Center Stage" Margin="0,6,0,0" Click="CenterStage_Click" />
+                    <CheckBox x:Name="TorchCheck" Content="Torch (light)" Margin="0,6,0,0" Click="Torch_Click" />
+                    <Button Content="Apple Video Effects on the phone…" Click="VideoEffects_Click" Margin="0,10,0,0" Padding="8,4"
+                            ToolTip="Opens Portrait blur / Studio Light controls on the iPhone screen" />
+                </StackPanel>
+
+                <TextBlock Text="This PC" Style="{StaticResource Header}" Margin="0,22,0,4" />
+                <CheckBox x:Name="VirtualCamCheck" Content="Virtual camera “LinkCam”" Click="VirtualCam_Click" />
+                <TextBlock x:Name="VcamStatus" Style="{StaticResource Hint}" />
+
+                <TextBlock Text="Phone audio plays on" Style="{StaticResource Label}" />
+                <ComboBox x:Name="AudioBox" SelectionChanged="Audio_Changed" />
+                <TextBlock Style="{StaticResource Hint}">
+                    To use the iPhone mic in Zoom/Teams/Meet, install the free VB-CABLE driver, choose “CABLE Input” here,
+                    and pick “CABLE Output” as the microphone in your meeting app.
+                </TextBlock>
+
+                <TextBlock x:Name="AvLabel" Text="Audio/video sync: 0 ms" Style="{StaticResource Label}" />
+                <Slider x:Name="AvSlider" Minimum="-300" Maximum="300" TickFrequency="10" IsSnapToTickEnabled="True"
+                        ValueChanged="Av_Changed" />
+                <TextBlock Style="{StaticResource Hint}" Text="Right delays the audio, left delays the video. Adjust until speech matches lip movement in your meeting app." />
+
+                <CheckBox x:Name="AutoReconnectCheck" Content="Reconnect automatically" Margin="0,14,0,0" Click="AutoReconnect_Click" />
+
+                <Button Content="Reset pairing (unpair all phones)…" Click="ResetPairing_Click" Margin="0,18,0,0" Padding="8,4" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Window>

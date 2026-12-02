@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+    <AssemblyName>LinkCam</AssemblyName>
+    <RootNamespace>LinkCam</RootNamespace>
+    <Version>0.1.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Only used to draw the pairing QR code. Everything else uses built-in Windows APIs. -->
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+
+  <!-- Native helper (H.264 decoder + virtual camera control), built by the LinkCamVCam C++ project.
+       Copied at build time (not evaluation time) so it works on the first solution build. -->
+  <Target Name="CopyNativeHelper" AfterTargets="Build">
+    <PropertyGroup>
+      <NativeHelperPath>$(MSBuildThisFileDirectory)..\build\x64\$(Configuration)\LinkCamVCam.dll</NativeHelperPath>
+    </PropertyGroup>
+    <Copy SourceFiles="$(NativeHelperPath)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(NativeHelperPath)')" />
+    <Warning Text="LinkCamVCam.dll not found at $(NativeHelperPath). Build the LinkCamVCam project (x64) first." Condition="!Exists('$(NativeHelperPath)')" />
+  </Target>
+
+</Project>
